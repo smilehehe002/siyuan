@@ -278,7 +278,7 @@ func checkFileSysStatus() {
 					buf.WriteString("\n")
 				}
 				output := buf.String()
-				//ReportFileSysFatalError(fmt.Errorf("dir [%s] has more than 1 file:\n%s", dir, output))
+				ReportFileSysFatalError(fmt.Errorf("dir [%s] has more than 1 file:\n%s", dir, output))
 				return
 			}
 		}
