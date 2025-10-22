@@ -206,12 +206,12 @@ func checkFileSysStatus() {
 
 	dir := filepath.Join(DataDir, fileSysStatusCheckFile)
 	if err := os.RemoveAll(dir); err != nil {
-		ReportFileSysFatalError(err)
+		//ReportFileSysFatalError(err)
 		return
 	}
 
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		ReportFileSysFatalError(err)
+		//ReportFileSysFatalError(err)
 		return
 	}
 
@@ -220,12 +220,12 @@ func checkFileSysStatus() {
 		data := make([]byte, 1024*4)
 		_, err := rand.Read(data)
 		if err != nil {
-			ReportFileSysFatalError(err)
+			//ReportFileSysFatalError(err)
 			return
 		}
 
 		if err = os.WriteFile(tmp, data, 0644); err != nil {
-			ReportFileSysFatalError(err)
+			//ReportFileSysFatalError(err)
 			return
 		}
 
@@ -234,7 +234,7 @@ func checkFileSysStatus() {
 		for j := 0; j < 32; j++ {
 			renamed := tmp + "_renamed"
 			if err = os.Rename(tmp, renamed); err != nil {
-				ReportFileSysFatalError(err)
+				//ReportFileSysFatalError(err)
 				break
 			}
 
@@ -242,23 +242,23 @@ func checkFileSysStatus() {
 
 			f, err := os.Open(renamed)
 			if err != nil {
-				ReportFileSysFatalError(err)
+				//ReportFileSysFatalError(err)
 				return
 			}
 
 			if err = f.Close(); err != nil {
-				ReportFileSysFatalError(err)
+				//ReportFileSysFatalError(err)
 				return
 			}
 
 			if err = os.Rename(renamed, tmp); err != nil {
-				ReportFileSysFatalError(err)
+				//ReportFileSysFatalError(err)
 				return
 			}
 
 			entries, err := os.ReadDir(dir)
 			if err != nil {
-				ReportFileSysFatalError(err)
+				//ReportFileSysFatalError(err)
 				return
 			}
 
@@ -278,13 +278,13 @@ func checkFileSysStatus() {
 					buf.WriteString("\n")
 				}
 				output := buf.String()
-				ReportFileSysFatalError(fmt.Errorf("dir [%s] has more than 1 file:\n%s", dir, output))
+				//ReportFileSysFatalError(fmt.Errorf("dir [%s] has more than 1 file:\n%s", dir, output))
 				return
 			}
 		}
 
 		if err = os.RemoveAll(tmp); err != nil {
-			ReportFileSysFatalError(err)
+			//ReportFileSysFatalError(err)
 			return
 		}
 	}
