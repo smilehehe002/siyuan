@@ -518,168 +518,10 @@ jobs:
             ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/app/build/siyuan-*-linux.deb
             ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/app/build/siyuan-*-linux.rpm
 
-  build_android:
-    runs-on: ubuntu-24.04
-    name: ubuntu build android.apk
-    # 测试通过后并行执行 Android 和桌面构建，全部成功后汇总产物并创建发布。
-    needs: [prepare, languages, contracts, frontend-tests]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          path: ${{ github.workspace }}/go/src/github.com/${{ github.repository }}
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/kernel/go.mod
-          cache-dependency-path: ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/kernel/go.sum
-          cache: true
-      - run: go version
-
-      - name: Set up Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-
-      - name: Install Node pnpm
-        run: npm install -g ${{ needs.prepare.outputs.packageManager }}
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/app
-
-      - name: Cache pnpm store
-        uses: actions/cache@v5
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-${{ runner.os }}-${{ hashFiles('app/pnpm-lock.yaml') }}
-          restore-keys: pnpm-${{ runner.os }}-
-
-      - name: Install Node Dependencies
-        run: pnpm install --no-frozen-lockfile
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/app
-
-      - name: Building UI
-        run: pnpm run build
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/app
-
-      - name: Set up JDK
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Android NDK
-        # 锁定 NDK r28b(与本地开发环境同版本)。sdkmanager 不在 PATH 上
-        # (actions/runner-images#13674),用全路径调用;同时预接受 SDK 许可,
-        # 避免 NDK 安装卡在交互式许可确认。
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
-          fi
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found under $ANDROID_HOME/cmdline-tools/"
-            exit 1
-          fi
-          echo "Using sdkmanager: $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "ndk;28.2.13676358" > /dev/null
-          NDK_DIR="$ANDROID_HOME/ndk/28.2.13676358"
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
-          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> $GITHUB_ENV
-          echo "Installed NDK r28b at $NDK_DIR"
-
-      - name: Set up gomobile
-        # 锁定到 kernel/go.mod 中 x/mobile 模块的同一版本,避免工具与库版本漂移。
-        # GOPATH 被显式指向 workspace 下,go install 的产物在 $GOPATH/bin,
-        # 该目录不在默认 PATH 上,需用全路径调用并写入 $GITHUB_PATH 供后续步骤使用。
-        run: |
-          go install golang.org/x/mobile/cmd/gomobile@2553ed8ce294
-          echo "$GOPATH/bin" >> $GITHUB_PATH
-          "$GOPATH/bin/gomobile" init
-        env:
-          GOPATH: ${{ github.workspace }}/go
-
-      - name: Building Android Kernel
-        run: gomobile bind -tags "fts5 sqlcipher" -ldflags "-s -w" -v -o kernel.aar -target android/arm64 -androidapi 26 ./mobile/
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/kernel
-        env:
-          GOPATH: ${{ github.workspace }}/go
-          CGO_ENABLED: 1
-          JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8
-
-      - name: Checkout siyuan-android
-        uses: actions/checkout@v6
-        with:
-          repository: siyuan-note/siyuan-android
-          ref: ${{ needs.prepare.outputs.android_ref }}
-          path: ${{ github.workspace }}/siyuan-android
-
-      - name: Patch siyuan-android Repositories
-        # siyuan-android 默认把阿里云镜像排在最前,某些依赖(如 org.apache:apache:31)
-        # 在阿里云镜像缺失会导致解析失败。CI 在海外,直接走 google()/mavenCentral()
-        # 更稳;sed 删除所有 maven.aliyun.com 行,保留官方仓库。
-        run: |
-          sed -i '/maven.aliyun.com/d' build.gradle
-          echo "=== Patched build.gradle repositories ==="
-          grep -A 6 "repositories" build.gradle | head -20
-        working-directory: ${{ github.workspace }}/siyuan-android
-
-      - name: Prepare siyuan-android Build Inputs
-        run: |
-          mkdir -p ${{ github.workspace }}/siyuan-android/app/libs
-          cp ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/kernel/kernel.aar \
-             ${{ github.workspace }}/siyuan-android/app/libs/kernel.aar
-          cd ${{ github.workspace }}/go/src/github.com/${{ github.repository }}/app
-          node scripts/trimChangelogs.js
-          zip -r app.zip appearance guide stage $([ -d changelogs ] && echo changelogs)
-          zip -j app.zip ../LICENSE ../THIRD_PARTY_NOTICES.md
-          mkdir -p ${{ github.workspace }}/siyuan-android/app/src/main/assets
-          cp app.zip ${{ github.workspace }}/siyuan-android/app/src/main/assets/app.zip
-
-      - name: Inject Signing Config
-        run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ${{ github.workspace }}/siyuan-android/app/siyuan-android.jks
-          cat > ${{ github.workspace }}/siyuan-android/signings.gradle <<EOF
-          android {
-            signingConfigs {
-              siyuanConfig {
-                storeFile file("siyuan-android.jks")
-                storePassword "$ANDROID_KEYSTORE_PASSWORD"
-                keyAlias "$ANDROID_KEY_ALIAS"
-                keyPassword "$ANDROID_KEY_PASSWORD"
-              }
-            }
-          }
-          EOF
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
-      - name: Building Android App
-        # local.properties 被 siyuan-android 的 .gitignore 忽略,CI 里需现场生成,
-        # 否则 Gradle 报 "SDK location not found";gradlew 也需显式加可执行权限。
-        # 产物重命名为带版本号的固定名,确保下载文件名正确(GitHub Release 的下载名
-        # 取决于上传时的本地文件名,# 语法只改显示标签)。
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
-          chmod +x ./gradlew
-          ./gradlew assembleOfficialRelease
-          cd app/build/outputs/apk/official/release
-          mv siyuan-*-official-release.apk siyuan-${{ needs.prepare.outputs.version }}.apk
-        working-directory: ${{ github.workspace }}/siyuan-android
-
-      - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: siyuan-android
-          path: ${{ github.workspace }}/siyuan-android/app/build/outputs/apk/official/release/siyuan-${{ needs.prepare.outputs.version }}.apk
-
   create_release:
     name: Create Release
     runs-on: ubuntu-24.04
-    needs: [prepare, build, build_android]
+    needs: [prepare, build]
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
@@ -697,7 +539,6 @@ jobs:
           cp "siyuan-mac.dmg/siyuan-${VERSION}-mac.dmg" release-assets/
           cp "siyuan-mac-arm64.dmg/siyuan-${VERSION}-mac-arm64.dmg" release-assets/
           cp "siyuan-win.exe/siyuan-${VERSION}-win.exe" release-assets/
-          cp "siyuan-android/siyuan-${VERSION}.apk" release-assets/
 
           EXPECTED_ASSETS=(
             "siyuan-${VERSION}-linux.AppImage"
@@ -707,7 +548,6 @@ jobs:
             "siyuan-${VERSION}-mac.dmg"
             "siyuan-${VERSION}-mac-arm64.dmg"
             "siyuan-${VERSION}-win.exe"
-            "siyuan-${VERSION}.apk"
           )
           for asset in "${EXPECTED_ASSETS[@]}"; do
             test -s "release-assets/${asset}"
@@ -762,7 +602,6 @@ jobs:
             "siyuan-${VERSION}-mac.dmg"
             "siyuan-${VERSION}-mac-arm64.dmg"
             "siyuan-${VERSION}-win.exe"
-            "siyuan-${VERSION}.apk"
             "SHA256SUMS.txt"
           )
           declare -A EXPECTED_DIGESTS
